@@ -1,0 +1,50 @@
+stages:
+  - package
+
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+windows-x64:
+  stage: package
+  tags:
+    - saas-windows-medium-amd64
+  timeout: 45m
+  variables:
+    NEXT_TELEMETRY_DISABLED: '1'
+  script:
+    - |
+      $ErrorActionPreference = 'Stop'
+      $version = '22.22.0'
+      $base = "https://nodejs.org/dist/v$version"
+      $package = "node-v$version-win-x64.zip"
+      $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("node-nexora-" + [Guid]::NewGuid().ToString('N'))
+      New-Item -ItemType Directory -Path $tmp | Out-Null
+      $archive = Join-Path $tmp $package
+      Invoke-WebRequest -Uri "$base/$package" -OutFile $archive
+      $digestFile = Join-Path $tmp 'SHASUMS256.txt'
+      Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile $digestFile
+      $record = Get-Content $digestFile | Where-Object { $_ -like "*  $package" } | Select-Object -First 1
+      if (-not $record) { throw 'Node.js archive checksum is missing' }
+      $expected = ($record -split '\s+')[0]
+      if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw 'Node.js archive checksum does not match' }
+      Expand-Archive $archive -DestinationPath $tmp
+      $env:Path = (Join-Path $tmp "node-v$version-win-x64") + ';' + $env:Path
+      node --version
+      npm.cmd ci --include=dev --no-audit --no-fund
+      if ($LASTEXITCODE -ne 0) { throw 'Clean dependency installation failed' }
+      npm.cmd run desktop:dist
+      if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
+      & ./scripts/verify-windows-install.ps1
+      git archive --format=zip --prefix=NEXORA/ --output=release/NEXORA-Source.zip HEAD
+      if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+  artifacts:
+    when: always
+    access: developer
+    expire_in: 7 days
+    paths:
+      - release/NEXORA-Setup-*.exe
+      - release/SHA256SUMS.txt
+      - release/NEXORA-Source.zip
+      - desktop-smoke/report.json
+      - desktop-smoke/nexora-smoke-profile/startup.log

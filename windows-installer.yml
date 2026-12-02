@@ -1,0 +1,60 @@
+name: NEXORA Windows installer
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci --include=dev --no-audit --no-fund
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:e2e
+  windows-x64:
+    needs: verify
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --include=dev --no-audit --no-fund
+      - run: npm run desktop:dist
+      - name: Install and launch the Windows EXE
+        shell: pwsh
+        run: ./scripts/verify-windows-install.ps1
+      - name: Archive tracked source
+        run: git archive --format=zip --prefix=NEXORA/ --output=release/NEXORA-Source.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-Windows-x64
+          path: |
+            release/NEXORA-Setup-*.exe
+            release/SHA256SUMS.txt
+            release/NEXORA-Source.zip
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXORA-Windows-smoke-report
+          path: |
+            desktop-smoke/report.json
+            desktop-smoke/nexora-smoke-profile/startup.log
+          if-no-files-found: ignore
